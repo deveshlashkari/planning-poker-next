@@ -1,17 +1,18 @@
 'use client';
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { LinkIcon, Loader2 } from "lucide-react";
+import { LinkIcon, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Loader } from "@/components/ui/loader";
 import { Deck } from "@/components/deck";
 import { PlayerGrid } from "@/components/player-grid";
 import { SessionActions } from "@/components/session-actions";
 import { useSession } from "@/hooks/useSession";
 import { useIdentity } from "@/hooks/useIdentity";
-import { joinSession, castVote } from "@/services/sessions";
+import { joinSession, castVote, closeSession } from "@/services/sessions";
 
 // Wrap in Suspense because useSearchParams() requires it in Next.js App Router
 export default function SessionPage() {
@@ -19,10 +20,7 @@ export default function SessionPage() {
     <Suspense
       fallback={
         <main className="flex flex-1 items-center justify-center">
-          <div className="flex flex-col items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
-            <Loader2 className="h-5 w-5 animate-spin text-sky-500 dark:text-sky-400" />
-            <span>Loading session…</span>
-          </div>
+          <Loader label="Loading session…" />
         </main>
       }
     >
@@ -41,12 +39,16 @@ function SessionPageInner() {
   const { session, loading, error } = useSession(id);
 
   // ── Persistent browser identity ────────────────────────────────────────────
-  const { identity, saveIdentity } = useIdentity(id);
+  const { identity, saveIdentity, clearIdentity } = useIdentity(id);
 
   // ── Local UI state ─────────────────────────────────────────────────────────
   const [joining, setJoining] = useState(false);
   const [nameInput, setNameInput] = useState("");
   const [copyLabel, setCopyLabel] = useState<"Copy link" | "Copied!">("Copy link");
+  const [confirmNewSession, setConfirmNewSession] = useState(false);
+  const [creatingNew, setCreatingNew] = useState(false);
+  const [voting, setVoting] = useState(false);
+  const [optimisticVote, setOptimisticVote] = useState<string | null>(null);
 
   // Host flag: comes from localStorage after joining, or from the URL on first load
   const isHost = useMemo(() => {
@@ -60,6 +62,27 @@ function SessionPageInner() {
     () => session?.players.find((p) => p.id === identity?.playerId),
     [session, identity]
   );
+
+  const prevVoteRef = useRef<string | null | undefined>(undefined);
+
+  // Clear optimistic selection once Firestore confirms, or when votes are wiped (new round)
+  useEffect(() => {
+    const serverVote = currentPlayer?.vote ?? null;
+    const prev = prevVoteRef.current;
+    prevVoteRef.current = serverVote;
+
+    if (voting) return;
+
+    if (optimisticVote != null && serverVote === optimisticVote) {
+      setOptimisticVote(null);
+      return;
+    }
+
+    // Round reset: had a vote, now cleared
+    if (prev != null && serverVote == null) {
+      setOptimisticVote(null);
+    }
+  }, [currentPlayer?.vote, optimisticVote, voting]);
 
   // ── Handlers ───────────────────────────────────────────────────────────────
 
@@ -81,8 +104,16 @@ function SessionPageInner() {
   }
 
   async function handleVote(value: string) {
-    if (!id || !identity) return;
-    await castVote(id, identity.playerId, value);
+    if (!id || !identity || voting || session?.revealed) return;
+    setVoting(true);
+    setOptimisticVote(value);
+    try {
+      await castVote(id, identity.playerId, value);
+    } catch {
+      setOptimisticVote(null);
+    } finally {
+      setVoting(false);
+    }
   }
 
   function handleCopyLink() {
@@ -98,14 +129,24 @@ function SessionPageInner() {
       .catch(() => {});
   }
 
+  async function handleCreateNewSession() {
+    if (!id || creatingNew) return;
+    setCreatingNew(true);
+    try {
+      await closeSession(id);
+      clearIdentity();
+      router.replace("/");
+    } catch {
+      setCreatingNew(false);
+      setConfirmNewSession(false);
+    }
+  }
+
   // ── Render: loading ────────────────────────────────────────────────────────
   if (loading) {
     return (
       <main className="flex flex-1 items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
-          <Loader2 className="h-5 w-5 animate-spin text-sky-500 dark:text-sky-400" />
-          <span>Preparing your planning session…</span>
-        </div>
+        <Loader label="Preparing your planning session…" />
       </main>
     );
   }
@@ -197,6 +238,7 @@ function SessionPageInner() {
           </div>
         </motion.div>
 
+        {joining && <Loader fullscreen label="Joining session…" />}
       </main>
     );
   }
@@ -221,14 +263,48 @@ function SessionPageInner() {
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleCopyLink}
-          className="flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white/80 px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:border-sky-400 hover:bg-sky-50 hover:text-sky-600 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:border-sky-500/50 dark:hover:bg-sky-500/10 dark:hover:text-sky-300 sm:px-4 sm:py-2"
-        >
-          <LinkIcon className="h-4 w-4" />
-          <span className="hidden sm:inline">{copyLabel}</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {confirmNewSession ? (
+            <div className="flex items-center gap-1.5">
+              <span className="hidden text-xs text-slate-500 dark:text-slate-400 sm:inline">
+                Close this session?
+              </span>
+              <button
+                type="button"
+                disabled={creatingNew}
+                onClick={handleCreateNewSession}
+                className="rounded-lg border border-rose-400/60 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-100 dark:border-rose-500/60 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20 sm:px-4 sm:py-2"
+              >
+                {creatingNew ? "Closing…" : "Yes"}
+              </button>
+              <button
+                type="button"
+                disabled={creatingNew}
+                onClick={() => setConfirmNewSession(false)}
+                className="rounded-lg border border-slate-300 bg-white/80 px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-4 sm:py-2"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmNewSession(true)}
+              className="flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white/80 px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:border-sky-400 hover:bg-sky-50 hover:text-sky-600 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:border-sky-500/50 dark:hover:bg-sky-500/10 dark:hover:text-sky-300 sm:px-4 sm:py-2"
+            >
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">Create new session</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white/80 px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:border-sky-400 hover:bg-sky-50 hover:text-sky-600 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:border-sky-500/50 dark:hover:bg-sky-500/10 dark:hover:text-sky-300 sm:px-4 sm:py-2"
+          >
+            <LinkIcon className="h-4 w-4" />
+            <span className="hidden sm:inline">{copyLabel}</span>
+          </button>
+        </div>
       </div>
 
       {/* Player table — grows to fill available vertical space */}
@@ -251,12 +327,14 @@ function SessionPageInner() {
           background to the full container width, matching the layout padding. */}
       <div className="deck-sticky sticky bottom-0 -mx-4 shrink-0 border-t border-slate-200/80 bg-slate-50/95 px-4 pt-2 backdrop-blur-sm dark:border-slate-800/60 dark:bg-slate-950/95 sm:-mx-6 sm:px-6">
         <Deck
-          selected={currentPlayer?.vote}
+          selected={optimisticVote ?? currentPlayer?.vote}
           disabled={session.revealed}
+          voting={voting}
           onSelect={handleVote}
         />
       </div>
 
+      {creatingNew && <Loader fullscreen label="Closing session…" />}
     </main>
   );
 }

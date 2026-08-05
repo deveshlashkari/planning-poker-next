@@ -153,8 +153,8 @@ function PlayerCard({ player, index, isYou, revealed, sizes, rowAlign }: PlayerC
         {initials(player.name)}
       </div>
 
-      {/* Name */}
-      <div className="text-center">
+      {/* Name — reserve "You" line height on every card so rows stay aligned */}
+      <div className="flex min-h-[1.75rem] flex-col items-center justify-start text-center">
         <p
           className={cn(
             "truncate font-semibold leading-none text-slate-800 dark:text-slate-100",
@@ -164,11 +164,15 @@ function PlayerCard({ player, index, isYou, revealed, sizes, rowAlign }: PlayerC
         >
           {player.name}
         </p>
-        {isYou && (
-          <p className="mt-0.5 text-[8px] font-medium uppercase tracking-widest text-sky-500 dark:text-sky-400">
-            You
-          </p>
-        )}
+        <p
+          className={cn(
+            "mt-0.5 text-[8px] font-medium uppercase tracking-widest text-sky-500 dark:text-sky-400",
+            !isYou && "invisible"
+          )}
+          aria-hidden={!isYou}
+        >
+          You
+        </p>
       </div>
     </motion.div>
   );

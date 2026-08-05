@@ -29,3 +29,38 @@ body {
 .deck-sticky {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+
+/* Vote pending: a sky “comet” line racing around the selected card */
+@keyframes vote-border-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.vote-pending-ring {
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.vote-pending-spin {
+  position: absolute;
+  inset: -40%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 240deg,
+    rgb(125 211 252 / 0.15) 280deg,
+    #7dd3fc 310deg,
+    #0ea5e9 335deg,
+    #38bdf8 360deg
+  );
+  animation: vote-border-spin 0.85s linear infinite;
+}
+
+/* Punch out the center so only a ~2.5px border shows */
+.vote-pending-ring::after {
+  content: "";
+  position: absolute;
+  inset: 2.5px;
+  border-radius: inherit;
+  background: #0ea5e9; /* sky-500 — matches selected card fill */
+}

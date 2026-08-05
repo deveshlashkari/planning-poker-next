@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
 import { StarBackground } from "@/components/star-background";
+import { Loader } from "@/components/ui/loader";
 import { createSession } from "@/services/sessions";
 
 export default function HomePage() {
@@ -106,6 +107,8 @@ export default function HomePage() {
         </motion.form>
 
       </div>
+
+      {creating && <Loader fullscreen label="Creating session…" />}
 
       {/* Footer — pinned to the bottom of the viewport on every screen size */}
       <motion.p
