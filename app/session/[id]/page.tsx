@@ -10,6 +10,7 @@ import { Loader } from "@/components/ui/loader";
 import { Deck } from "@/components/deck";
 import { PlayerGrid } from "@/components/player-grid";
 import { SessionActions } from "@/components/session-actions";
+import { SessionNotFound } from "@/components/session-not-found";
 import { useSession } from "@/hooks/useSession";
 import { useIdentity } from "@/hooks/useIdentity";
 import { usePresence } from "@/hooks/usePresence";
@@ -217,17 +218,12 @@ function SessionPageInner() {
 
   if (error || !session) {
     return (
-      <main className="flex flex-1 items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-center text-sm text-slate-500 dark:text-slate-400">
-          <p className="text-base font-semibold text-slate-800 dark:text-slate-200">
-            Session not found
-          </p>
-          <p>{error ?? "This session may have expired or the link is invalid."}</p>
-          <Button variant="outline" size="sm" onClick={() => router.push("/")}>
-            Go home
-          </Button>
-        </div>
-      </main>
+      <SessionNotFound
+        message={
+          error ??
+          "It may have been closed or removed. The link no longer leads to an active planning room."
+        }
+      />
     );
   }
 

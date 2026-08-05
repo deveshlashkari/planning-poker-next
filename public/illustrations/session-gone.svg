@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 320" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Session gone</title>
+  <desc id="desc">Empty poker cards drifting away into mist</desc>
+
+  <!-- Soft ground glow -->
+  <ellipse cx="210" cy="278" rx="140" ry="22" fill="url(#ground)" opacity="0.7"/>
+
+  <!-- Mist wisps -->
+  <path d="M40 248c40-18 80-10 120 4s78 18 118 2 72-22 102-8" stroke="url(#mist)" stroke-width="10" stroke-linecap="round" opacity="0.35"/>
+  <path d="M70 262c36-12 70-6 104 6s66 14 98 0 60-18 88-6" stroke="url(#mist)" stroke-width="7" stroke-linecap="round" opacity="0.25"/>
+
+  <!-- Back card (tilted left) -->
+  <g transform="translate(78 88) rotate(-18)">
+    <rect width="112" height="156" rx="14" fill="#0ea5e9" opacity="0.18"/>
+    <rect x="4" y="4" width="104" height="148" rx="11" fill="#f8fafc" stroke="#94a3b8" stroke-width="2" opacity="0.55"/>
+    <circle cx="56" cy="78" r="22" fill="#0ea5e9" opacity="0.12"/>
+    <path d="M44 78h24M56 66v24" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+  </g>
+
+  <!-- Front empty card -->
+  <g transform="translate(158 62) rotate(6)">
+    <rect width="128" height="178" rx="16" fill="#0ea5e9" opacity="0.22"/>
+    <rect x="5" y="5" width="118" height="168" rx="13" fill="#ffffff" stroke="#64748b" stroke-width="2.5" opacity="0.92"/>
+    <!-- Dashed empty slot -->
+    <rect x="28" y="48" width="72" height="92" rx="10" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="6 6" fill="none" opacity="0.55"/>
+    <circle cx="64" cy="94" r="16" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4 5" fill="none" opacity="0.45"/>
+    <text x="64" y="100" text-anchor="middle" font-family="system-ui,sans-serif" font-size="22" font-weight="700" fill="#94a3b8" opacity="0.7">?</text>
+  </g>
+
+  <!-- Small floating card chip -->
+  <g transform="translate(302 118) rotate(22)">
+    <rect width="54" height="76" rx="8" fill="#38bdf8" opacity="0.2"/>
+    <rect x="3" y="3" width="48" height="70" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" opacity="0.65"/>
+    <text x="27" y="48" text-anchor="middle" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#64748b" opacity="0.55">8</text>
+  </g>
+
+  <!-- Spark dots -->
+  <circle cx="96" cy="72" r="3.5" fill="#38bdf8" opacity="0.55"/>
+  <circle cx="340" cy="96" r="2.5" fill="#22d3ee" opacity="0.5"/>
+  <circle cx="318" cy="210" r="3" fill="#0ea5e9" opacity="0.4"/>
+  <circle cx="118" cy="198" r="2" fill="#67e8f9" opacity="0.45"/>
+
+  <defs>
+    <linearGradient id="ground" x1="70" y1="278" x2="350" y2="278" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0ea5e9" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#0ea5e9" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#0ea5e9" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mist" x1="40" y1="250" x2="380" y2="250" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#94a3b8" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#94a3b8" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#94a3b8" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+</svg>
