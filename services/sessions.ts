@@ -1,25 +1,22 @@
 /**
  * sessions.ts — client-side service layer
- *
- * All network calls to the planning-poker API routes live here.
- * Components never call `fetch` directly; they import from this file.
- * This makes every operation easy to find, test, and swap out.
  */
 
-import type { Player, Session } from "@/app/api/sessions/store";
-
-// ─── Types ────────────────────────────────────────────────────────────────────
+import type {
+  Player,
+  PlayerRole,
+  ReactionEmoji,
+  Session,
+} from "@/app/api/sessions/store";
 
 export type CreateSessionResult = { id: string; session: Session };
-export type JoinSessionResult = { player: Player; sessionId: string };
+export type JoinSessionResult = {
+  player: Player;
+  sessionId: string;
+  session?: Session;
+};
 export type ActionResult = { session: Session };
 
-// ─── Session management ───────────────────────────────────────────────────────
-
-/**
- * Create a new session. Returns the new session ID and full session object.
- * Called by the home page when the host clicks "Host a planning session".
- */
 export async function createSession(
   name?: string
 ): Promise<CreateSessionResult> {
@@ -32,29 +29,50 @@ export async function createSession(
   return res.json() as Promise<CreateSessionResult>;
 }
 
-// ─── Player actions ───────────────────────────────────────────────────────────
-
-/**
- * Join an existing session by entering a display name.
- * Returns the new Player object and the session ID.
- */
 export async function joinSession(
   sessionId: string,
-  name: string
+  name: string,
+  options?: { role?: PlayerRole; asHost?: boolean }
 ): Promise<JoinSessionResult> {
   const res = await fetch(`/api/sessions/${sessionId}/join`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({
+      name,
+      role: options?.role ?? "voter",
+      asHost: options?.asHost ?? false,
+    }),
   });
   if (!res.ok) throw new Error("Failed to join session");
   return res.json() as Promise<JoinSessionResult>;
 }
 
-/**
- * Submit a Fibonacci card vote for a player.
- * `value` must be one of the session's deck values (e.g. "1", "3", "8").
- */
+export async function leaveSession(
+  sessionId: string,
+  playerId: string
+): Promise<ActionResult> {
+  const res = await fetch(`/api/sessions/${sessionId}/leave`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerId }),
+  });
+  if (!res.ok) throw new Error("Failed to leave session");
+  return res.json() as Promise<ActionResult>;
+}
+
+export async function sendPresence(
+  sessionId: string,
+  playerId: string
+): Promise<ActionResult> {
+  const res = await fetch(`/api/sessions/${sessionId}/presence`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerId }),
+  });
+  if (!res.ok) throw new Error("Failed to update presence");
+  return res.json() as Promise<ActionResult>;
+}
+
 export async function castVote(
   sessionId: string,
   playerId: string,
@@ -69,12 +87,6 @@ export async function castVote(
   return res.json() as Promise<ActionResult>;
 }
 
-// ─── Host controls ────────────────────────────────────────────────────────────
-
-/**
- * Flip all cards face-up so everyone can see the votes.
- * Only the host should call this.
- */
 export async function revealCards(sessionId: string): Promise<ActionResult> {
   const res = await fetch(`/api/sessions/${sessionId}/control`, {
     method: "POST",
@@ -85,10 +97,6 @@ export async function revealCards(sessionId: string): Promise<ActionResult> {
   return res.json() as Promise<ActionResult>;
 }
 
-/**
- * Clear all votes and start a fresh round.
- * Only the host should call this.
- */
 export async function resetRound(sessionId: string): Promise<ActionResult> {
   const res = await fetch(`/api/sessions/${sessionId}/control`, {
     method: "POST",
@@ -99,10 +107,47 @@ export async function resetRound(sessionId: string): Promise<ActionResult> {
   return res.json() as Promise<ActionResult>;
 }
 
-/**
- * Permanently delete the session from Firestore.
- * Only the host should call this.
- */
+export async function transferHost(
+  sessionId: string,
+  fromPlayerId: string,
+  toPlayerId: string
+): Promise<ActionResult> {
+  const res = await fetch(`/api/sessions/${sessionId}/control`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "transfer", fromPlayerId, toPlayerId }),
+  });
+  if (!res.ok) throw new Error("Failed to transfer host");
+  return res.json() as Promise<ActionResult>;
+}
+
+export async function claimHost(
+  sessionId: string,
+  playerId: string
+): Promise<ActionResult> {
+  const res = await fetch(`/api/sessions/${sessionId}/control`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "claim", playerId }),
+  });
+  if (!res.ok) throw new Error("Failed to claim host");
+  return res.json() as Promise<ActionResult>;
+}
+
+export async function sendReaction(
+  sessionId: string,
+  playerId: string,
+  emoji: ReactionEmoji
+): Promise<ActionResult> {
+  const res = await fetch(`/api/sessions/${sessionId}/control`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "react", playerId, emoji }),
+  });
+  if (!res.ok) throw new Error("Failed to send reaction");
+  return res.json() as Promise<ActionResult>;
+}
+
 export async function closeSession(sessionId: string): Promise<void> {
   const res = await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
   if (!res.ok) throw new Error("Failed to close session");

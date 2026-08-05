@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSession, joinSession } from "../../../sessions/store";
+import { getSession, joinSession, type PlayerRole } from "../../../sessions/store";
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -19,10 +19,18 @@ export async function POST(req: Request, { params }: Params) {
     return NextResponse.json({ error: "Name is required" }, { status: 400 });
   }
 
-  const result = await joinSession(id, name);
+  const role: PlayerRole =
+    body?.role === "spectator" ? "spectator" : "voter";
+  const asHost = body?.asHost === true || body?.asHost === "1";
+
+  const result = await joinSession(id, name, { role, asHost });
   if (!result) {
     return NextResponse.json({ error: "Unable to join session" }, { status: 400 });
   }
 
-  return NextResponse.json({ player: result.player, sessionId: id });
+  return NextResponse.json({
+    player: result.player,
+    sessionId: id,
+    session: result.session,
+  });
 }

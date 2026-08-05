@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { LinkIcon, Plus } from "lucide-react";
+import { LinkIcon, LogOut, Plus, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
@@ -12,9 +12,21 @@ import { PlayerGrid } from "@/components/player-grid";
 import { SessionActions } from "@/components/session-actions";
 import { useSession } from "@/hooks/useSession";
 import { useIdentity } from "@/hooks/useIdentity";
-import { joinSession, castVote, closeSession } from "@/services/sessions";
+import { usePresence } from "@/hooks/usePresence";
+import { useConfetti } from "@/hooks/useConfetti";
+import { useRevealSound } from "@/hooks/useRevealSound";
+import {
+  FloatingReactionsProvider,
+  useRemoteReactionBursts,
+} from "@/components/floating-reactions";
+import type { PlayerRole } from "@/app/api/sessions/store";
+import {
+  joinSession,
+  castVote,
+  closeSession,
+  leaveSession,
+} from "@/services/sessions";
 
-// Wrap in Suspense because useSearchParams() requires it in Next.js App Router
 export default function SessionPage() {
   return (
     <Suspense
@@ -35,76 +47,115 @@ function SessionPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  // ── Real-time session data from Firestore ──────────────────────────────────
   const { session, loading, error } = useSession(id);
-
-  // ── Persistent browser identity ────────────────────────────────────────────
   const { identity, saveIdentity, clearIdentity } = useIdentity(id);
 
-  // ── Local UI state ─────────────────────────────────────────────────────────
   const [joining, setJoining] = useState(false);
   const [nameInput, setNameInput] = useState("");
+  const [joinRole, setJoinRole] = useState<PlayerRole>("voter");
   const [copyLabel, setCopyLabel] = useState<"Copy link" | "Copied!">("Copy link");
   const [confirmNewSession, setConfirmNewSession] = useState(false);
   const [creatingNew, setCreatingNew] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [voting, setVoting] = useState(false);
   const [optimisticVote, setOptimisticVote] = useState<string | null>(null);
+  /** Prevents flashing the join form when identity is cleared on leave/kick */
+  const exitingRef = useRef(false);
+  /** Only treat removal as a kick after we've been seen in the players list once */
+  const wasPresentRef = useRef(false);
 
-  // Host flag: comes from localStorage after joining, or from the URL on first load
-  const isHost = useMemo(() => {
-    if (identity?.isHost) return true;
+  const { fire: fireConfetti } = useConfetti();
+  const { soundEnabled, setSoundEnabled, playRevealSound, playCountdownSound } =
+    useRevealSound();
+  const prevRevealed = useRef<boolean | undefined>(undefined);
+
+  usePresence(id, identity?.playerId);
+
+  // Want host from URL only for first join
+  const urlWantsHost = useMemo(() => {
     const flag = searchParams.get("host");
     return flag === "1" || flag === "true";
-  }, [identity, searchParams]);
+  }, [searchParams]);
 
-  // The current user's Player record inside the live session
+  const isHost = Boolean(
+    identity && session?.hostId && session.hostId === identity.playerId
+  );
+
   const currentPlayer = useMemo(
     () => session?.players.find((p) => p.id === identity?.playerId),
     [session, identity]
   );
 
+  const isSpectator = (currentPlayer?.role ?? "voter") === "spectator";
+
   const prevVoteRef = useRef<string | null | undefined>(undefined);
 
-  // Clear optimistic selection once Firestore confirms, or when votes are wiped (new round)
   useEffect(() => {
     const serverVote = currentPlayer?.vote ?? null;
     const prev = prevVoteRef.current;
     prevVoteRef.current = serverVote;
-
     if (voting) return;
-
     if (optimisticVote != null && serverVote === optimisticVote) {
       setOptimisticVote(null);
       return;
     }
-
-    // Round reset: had a vote, now cleared
     if (prev != null && serverVote == null) {
       setOptimisticVote(null);
     }
   }, [currentPlayer?.vote, optimisticVote, voting]);
 
-  // ── Handlers ───────────────────────────────────────────────────────────────
+  // Confetti + sound when reveal flips on (for all clients)
+  useEffect(() => {
+    if (!session) return;
+    if (prevRevealed.current === false && session.revealed === true) {
+      fireConfetti();
+      playRevealSound();
+    }
+    prevRevealed.current = session.revealed;
+  }, [session, session?.revealed, fireConfetti, playRevealSound]);
+
+  // If we were pruned/left remotely, go home (don't drop into the join form)
+  useEffect(() => {
+    if (!session || !identity || exitingRef.current) return;
+    const stillHere = session.players.some((p) => p.id === identity.playerId);
+    if (stillHere) {
+      wasPresentRef.current = true;
+      return;
+    }
+    // Wait until we've appeared in the room at least once (avoids join race)
+    if (!wasPresentRef.current) return;
+    exitingRef.current = true;
+    clearIdentity();
+    router.replace("/");
+  }, [session, identity, clearIdentity, router]);
 
   async function handleJoin(e: React.FormEvent) {
     e.preventDefault();
     if (!id || !nameInput.trim()) return;
     setJoining(true);
     try {
-      const { player, sessionId } = await joinSession(id, nameInput.trim());
-      saveIdentity({ sessionId, playerId: player.id, name: player.name, isHost });
+      const asHost = urlWantsHost && joinRole === "voter";
+      const { player, sessionId } = await joinSession(id, nameInput.trim(), {
+        role: joinRole,
+        asHost,
+      });
+      saveIdentity({
+        sessionId,
+        playerId: player.id,
+        name: player.name,
+        isHost: asHost,
+      });
       setNameInput("");
-      // Strip ?host=1 — host status lives in localStorage, not the URL
       router.replace(`/session/${id}`);
     } catch {
-      // joinSession throws on network/API errors
+      // ignore
     } finally {
       setJoining(false);
     }
   }
 
   async function handleVote(value: string) {
-    if (!id || !identity || voting || session?.revealed) return;
+    if (!id || !identity || voting || session?.revealed || isSpectator) return;
     setVoting(true);
     setOptimisticVote(value);
     try {
@@ -118,7 +169,6 @@ function SessionPageInner() {
 
   function handleCopyLink() {
     if (typeof window === "undefined") return;
-    // Always copy the clean URL — never include ?host=1
     const cleanUrl = `${window.location.origin}/session/${id}`;
     navigator.clipboard
       .writeText(cleanUrl)
@@ -142,7 +192,21 @@ function SessionPageInner() {
     }
   }
 
-  // ── Render: loading ────────────────────────────────────────────────────────
+  async function handleLeave() {
+    if (!id || !identity || leaving || exitingRef.current) return;
+    setLeaving(true);
+    exitingRef.current = true;
+    const playerId = identity.playerId;
+    // Navigate home immediately so we never flash the join screen for this session
+    clearIdentity();
+    router.replace("/");
+    try {
+      await leaveSession(id, playerId);
+    } catch {
+      // Already left locally; ignore API errors
+    }
+  }
+
   if (loading) {
     return (
       <main className="flex flex-1 items-center justify-center">
@@ -151,12 +215,13 @@ function SessionPageInner() {
     );
   }
 
-  // ── Render: error / session not found ─────────────────────────────────────
   if (error || !session) {
     return (
       <main className="flex flex-1 items-center justify-center">
         <div className="flex flex-col items-center gap-3 text-center text-sm text-slate-500 dark:text-slate-400">
-          <p className="text-base font-semibold text-slate-800 dark:text-slate-200">Session not found</p>
+          <p className="text-base font-semibold text-slate-800 dark:text-slate-200">
+            Session not found
+          </p>
           <p>{error ?? "This session may have expired or the link is invalid."}</p>
           <Button variant="outline" size="sm" onClick={() => router.push("/")}>
             Go home
@@ -166,12 +231,18 @@ function SessionPageInner() {
     );
   }
 
-  // ── Render: join screen (no identity yet) ─────────────────────────────────
   if (!identity) {
+    // Leaving / kicked — keep a loader up while navigation completes
+    if (leaving || exitingRef.current) {
+      return (
+        <main className="flex flex-1 items-center justify-center">
+          <Loader label="Leaving session…" />
+        </main>
+      );
+    }
+
     return (
       <main className="flex flex-1 flex-col items-center justify-center px-4 py-12">
-
-        {/* Session name + copy link */}
         <motion.div
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -194,7 +265,6 @@ function SessionPageInner() {
           </button>
         </motion.div>
 
-        {/* Join card */}
         <motion.div
           initial={{ opacity: 0, y: 20, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -224,6 +294,41 @@ function SessionPageInner() {
                 />
               </label>
 
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  Join as
+                </legend>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setJoinRole("voter")}
+                    className={
+                      joinRole === "voter"
+                        ? "rounded-xl border border-sky-500 bg-sky-500/15 px-3 py-2.5 text-sm font-semibold text-sky-700 dark:text-sky-300"
+                        : "rounded-xl border border-slate-300 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300"
+                    }
+                  >
+                    Voter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setJoinRole("spectator")}
+                    className={
+                      joinRole === "spectator"
+                        ? "rounded-xl border border-sky-500 bg-sky-500/15 px-3 py-2.5 text-sm font-semibold text-sky-700 dark:text-sky-300"
+                        : "rounded-xl border border-slate-300 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300"
+                    }
+                  >
+                    Spectator
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {joinRole === "spectator"
+                    ? "Watch the session without voting."
+                    : "Vote with Fibonacci cards."}
+                </p>
+              </fieldset>
+
               <motion.button
                 type="submit"
                 disabled={joining}
@@ -243,27 +348,60 @@ function SessionPageInner() {
     );
   }
 
-  // ── Render: session room ───────────────────────────────────────────────────
   return (
-    <main className="flex flex-1 flex-col gap-2">
-
-      {/* Top bar */}
+    <FloatingReactionsProvider>
+      <RemoteReactionWatcher
+        reactions={session.reactions}
+        selfPlayerId={identity.playerId}
+      />
+      <main className="flex flex-1 flex-col gap-2">
       <div className="flex shrink-0 items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-50 sm:text-base">
             {session.name}
           </h1>
           <p className="text-[11px] text-slate-500 dark:text-slate-500">
-            Voting as{" "}
-            <span className="font-semibold text-slate-700 dark:text-slate-300">{identity.name}</span>
+            {isSpectator ? "Observing as" : "Voting as"}{" "}
+            <span className="font-semibold text-slate-700 dark:text-slate-300">
+              {identity.name}
+            </span>
             {isHost && (
               <span className="ml-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-300">
                 Host
               </span>
             )}
+            {isSpectator && (
+              <span className="ml-1.5 rounded-full border border-slate-400/30 bg-slate-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Observer
+              </span>
+            )}
           </p>
         </div>
+
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            title={soundEnabled ? "Mute reveal sound" : "Enable reveal sound"}
+            onClick={() => setSoundEnabled(!soundEnabled)}
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white/80 text-slate-600 transition-colors hover:border-sky-400 hover:text-sky-600 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:border-sky-500/50 dark:hover:text-sky-300"
+          >
+            {soundEnabled ? (
+              <Volume2 className="h-4 w-4" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={leaving}
+            onClick={handleLeave}
+            className="flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white/80 px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:border-slate-400 hover:bg-slate-50 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-4 sm:py-2"
+          >
+            <LogOut className="h-4 w-4" />
+            <span className="hidden sm:inline">{leaving ? "Leaving…" : "Leave"}</span>
+          </button>
+
           {confirmNewSession ? (
             <div className="flex items-center gap-1.5">
               <span className="hidden text-xs text-slate-500 dark:text-slate-400 sm:inline">
@@ -281,7 +419,7 @@ function SessionPageInner() {
                 type="button"
                 disabled={creatingNew}
                 onClick={() => setConfirmNewSession(false)}
-                className="rounded-lg border border-slate-300 bg-white/80 px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-4 sm:py-2"
+                className="rounded-lg border border-slate-300 bg-white/80 px-3 py-1.5 text-sm font-medium text-slate-600 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-300 sm:px-4 sm:py-2"
               >
                 Cancel
               </button>
@@ -296,6 +434,7 @@ function SessionPageInner() {
               <span className="hidden sm:inline">Create new session</span>
             </button>
           )}
+
           <button
             type="button"
             onClick={handleCopyLink}
@@ -307,34 +446,55 @@ function SessionPageInner() {
         </div>
       </div>
 
-      {/* Player table — grows to fill available vertical space */}
       <PlayerGrid
         session={session}
         currentPlayerId={identity.playerId}
         centerContent={
           <SessionActions
-            sessionId={id}
+            sessionId={id!}
             session={session}
+            playerId={identity.playerId}
             isHost={isHost}
+            isSpectator={isSpectator}
             compact
-            onClose={() => router.replace("/")}
+            playCountdownSound={playCountdownSound}
+            onClose={() => {
+              clearIdentity();
+              router.replace("/");
+            }}
           />
         }
       />
 
-      {/* Deck — sticky to the bottom of the viewport so it's always reachable
-          on small screens / when devtools is open. Negative margins bleed the
-          background to the full container width, matching the layout padding. */}
-      <div className="deck-sticky sticky bottom-0 -mx-4 shrink-0 border-t border-slate-200/80 bg-slate-50/95 px-4 pt-2 backdrop-blur-sm dark:border-slate-800/60 dark:bg-slate-950/95 sm:-mx-6 sm:px-6">
-        <Deck
-          selected={optimisticVote ?? currentPlayer?.vote}
-          disabled={session.revealed}
-          voting={voting}
-          onSelect={handleVote}
-        />
-      </div>
+      {!isSpectator && (
+        <div className="deck-sticky sticky bottom-0 -mx-4 shrink-0 border-t border-slate-200/80 bg-slate-50/95 px-4 pt-2 backdrop-blur-sm dark:border-slate-800/60 dark:bg-slate-950/95 sm:-mx-6 sm:px-6">
+          <Deck
+            selected={optimisticVote ?? currentPlayer?.vote}
+            disabled={session.revealed}
+            voting={voting}
+            onSelect={handleVote}
+          />
+        </div>
+      )}
 
-      {creatingNew && <Loader fullscreen label="Closing session…" />}
+      {(creatingNew || leaving) && (
+        <Loader
+          fullscreen
+          label={leaving ? "Leaving session…" : "Closing session…"}
+        />
+      )}
     </main>
+    </FloatingReactionsProvider>
   );
+}
+
+function RemoteReactionWatcher({
+  reactions,
+  selfPlayerId,
+}: {
+  reactions: Record<string, import("@/app/api/sessions/store").ReactionEmoji> | undefined;
+  selfPlayerId: string;
+}) {
+  useRemoteReactionBursts(reactions, selfPlayerId);
+  return null;
 }
