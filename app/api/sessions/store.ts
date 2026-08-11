@@ -30,7 +30,7 @@ export type Session = {
 const FIB_DECK = ["0", "1", "2", "3", "5", "8", "13", "20", "40", "100", "?"];
 
 /** Drop players who haven't heartbeated within this window */
-export const PRESENCE_TIMEOUT_MS = 45_000;
+export const PRESENCE_TIMEOUT_MS = 3_600_000;
 
 function sessionRef(id: string) {
   return adminDb.collection("sessions").doc(id);
