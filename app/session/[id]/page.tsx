@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { LinkIcon, LogOut, Plus, Volume2, VolumeX } from "lucide-react";
@@ -14,6 +14,7 @@ import { SessionNotFound } from "@/components/session-not-found";
 import { useSession } from "@/hooks/useSession";
 import { useIdentity } from "@/hooks/useIdentity";
 import { usePresence } from "@/hooks/usePresence";
+import { usePeek } from "@/hooks/usePeek";
 import { useConfetti } from "@/hooks/useConfetti";
 import { useRevealSound } from "@/hooks/useRevealSound";
 import {
@@ -71,6 +72,7 @@ function SessionPageInner() {
   const prevRevealed = useRef<boolean | undefined>(undefined);
 
   usePresence(id, identity?.playerId);
+  const peekVotes = usePeek(id, session);
 
   // Want host from URL only for first join
   const urlWantsHost = useMemo(() => {
@@ -89,21 +91,47 @@ function SessionPageInner() {
 
   const isSpectator = (currentPlayer?.role ?? "voter") === "spectator";
 
-  const prevVoteRef = useRef<string | null | undefined>(undefined);
+  // Unrevealed votes never reach the browser, so our own selection is kept
+  // locally (and in localStorage so a reload doesn't lose it).
+  const voteStorageKey =
+    id && identity?.playerId ? `pp-myvote:${id}:${identity.playerId}` : null;
 
   useEffect(() => {
-    const serverVote = currentPlayer?.vote ?? null;
-    const prev = prevVoteRef.current;
-    prevVoteRef.current = serverVote;
-    if (voting) return;
-    if (optimisticVote != null && serverVote === optimisticVote) {
-      setOptimisticVote(null);
-      return;
+    if (!voteStorageKey) return;
+    try {
+      setOptimisticVote(window.localStorage.getItem(voteStorageKey));
+    } catch {
+      // storage unavailable
     }
-    if (prev != null && serverVote == null) {
-      setOptimisticVote(null);
-    }
-  }, [currentPlayer?.vote, optimisticVote, voting]);
+  }, [voteStorageKey]);
+
+  const persistMyVote = useCallback(
+    (value: string | null) => {
+      setOptimisticVote(value);
+      if (!voteStorageKey) return;
+      try {
+        if (value == null) window.localStorage.removeItem(voteStorageKey);
+        else window.localStorage.setItem(voteStorageKey, value);
+      } catch {
+        // storage unavailable
+      }
+    },
+    [voteStorageKey]
+  );
+
+  const prevHasVotedRef = useRef<boolean | undefined>(undefined);
+  const hasVoted = currentPlayer
+    ? Boolean(currentPlayer.hasVoted || currentPlayer.vote != null)
+    : undefined;
+
+  useEffect(() => {
+    if (hasVoted === undefined) return;
+    const prev = prevHasVotedRef.current;
+    prevHasVotedRef.current = hasVoted;
+    if (voting || hasVoted) return;
+    // Round was reset (true -> false), or stale local vote from an old round
+    if (prev === true || prev === undefined) persistMyVote(null);
+  }, [hasVoted, voting, persistMyVote]);
 
   // Confetti + sound when reveal flips on (for all clients)
   useEffect(() => {
@@ -157,12 +185,13 @@ function SessionPageInner() {
 
   async function handleVote(value: string) {
     if (!id || !identity || voting || session?.revealed || isSpectator) return;
+    const previous = optimisticVote;
     setVoting(true);
-    setOptimisticVote(value);
+    persistMyVote(value);
     try {
       await castVote(id, identity.playerId, value);
     } catch {
-      setOptimisticVote(null);
+      persistMyVote(previous);
     } finally {
       setVoting(false);
     }
@@ -170,7 +199,7 @@ function SessionPageInner() {
 
   function handleCopyLink() {
     if (typeof window === "undefined") return;
-    const cleanUrl = `${window.location.origin}/session/${id}`;
+    const cleanUrl = `${window.location.origin}/s/${id}`;
     navigator.clipboard
       .writeText(cleanUrl)
       .then(() => {
@@ -445,6 +474,7 @@ function SessionPageInner() {
       <PlayerGrid
         session={session}
         currentPlayerId={identity.playerId}
+        peekVotes={peekVotes}
         centerContent={
           <SessionActions
             sessionId={id!}
@@ -465,7 +495,7 @@ function SessionPageInner() {
       {!isSpectator && (
         <div className="deck-sticky sticky bottom-0 -mx-4 shrink-0 border-t border-slate-200/80 bg-slate-50/95 px-4 pt-2 backdrop-blur-sm dark:border-slate-800/60 dark:bg-slate-950/95 sm:-mx-6 sm:px-6">
           <Deck
-            selected={optimisticVote ?? currentPlayer?.vote}
+            selected={currentPlayer?.vote ?? optimisticVote ?? undefined}
             disabled={session.revealed}
             voting={voting}
             onSelect={handleVote}

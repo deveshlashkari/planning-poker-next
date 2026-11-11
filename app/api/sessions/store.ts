@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 
 export type PlayerRole = "voter" | "spectator";
@@ -7,7 +9,15 @@ export type ReactionEmoji = "thumb" | "think" | "fire";
 export type Player = {
   id: string;
   name: string;
+  /**
+   * Revealed vote value. Only present on the public document after the round
+   * is revealed; before that, the real value lives in the private votes doc.
+   */
   vote?: string;
+  /** True once the player has cast a vote this round (value is not exposed). */
+  hasVoted?: boolean;
+  /** Timestamp of the latest vote change (lets admin peek detect re-votes). */
+  votedAt?: number;
   role: PlayerRole;
   joinedAt: number;
   lastSeenAt: number;
@@ -34,6 +44,32 @@ export const PRESENCE_TIMEOUT_MS = 10_800_000;
 
 function sessionRef(id: string) {
   return adminDb.collection("sessions").doc(id);
+}
+
+/**
+ * Server-only document holding unrevealed votes: { [playerId]: value }.
+ * Firestore client rules must deny reads on this subcollection.
+ */
+function votesRef(id: string) {
+  return sessionRef(id).collection("private").doc("votes");
+}
+
+const SHORT_ID_ALPHABET =
+  "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const SHORT_ID_LENGTH = 8;
+
+/** Random short, unambiguous ID (no 0/O/1/l/I), ~46 bits of entropy. */
+function generateShortId(): string {
+  const limit = 256 - (256 % SHORT_ID_ALPHABET.length);
+  let out = "";
+  while (out.length < SHORT_ID_LENGTH) {
+    for (const byte of randomBytes(SHORT_ID_LENGTH * 2)) {
+      if (byte >= limit) continue; // avoid modulo bias
+      out += SHORT_ID_ALPHABET[byte % SHORT_ID_ALPHABET.length];
+      if (out.length === SHORT_ID_LENGTH) break;
+    }
+  }
+  return out;
 }
 
 function now() {
@@ -70,20 +106,31 @@ function pruneStalePlayers(
 }
 
 export async function createSession(name?: string): Promise<Session> {
-  const id = crypto.randomUUID();
-  const session: Session = {
-    id,
+  const base = {
     createdAt: now(),
     name: name?.trim().slice(0, 80) || "Untitled session",
-    players: [],
+    players: [] as Player[],
     revealed: false,
     deck: FIB_DECK,
     hostId: null,
     createdByName: null,
     reactions: {},
   };
-  await sessionRef(id).set(session);
-  return session;
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = generateShortId();
+    const session: Session = { id, ...base };
+    try {
+      // create() fails if the document already exists (ID collision)
+      await sessionRef(id).create(session);
+      return session;
+    } catch (err) {
+      const code = (err as { code?: number | string })?.code;
+      if (code === 6 || code === "already-exists") continue;
+      throw err;
+    }
+  }
+  throw new Error("Could not allocate a unique session ID");
 }
 
 export async function getSession(id: string): Promise<Session | undefined> {
@@ -175,6 +222,7 @@ export async function leaveSession(
 
     const next: Session = { ...session, players, hostId };
     tx.update(ref, { players, hostId });
+    tx.set(votesRef(sessionId), { [playerId]: FieldValue.delete() }, { merge: true });
     return next;
   });
 }
@@ -223,28 +271,61 @@ export async function setVote(
     const session = snap.data() as Session;
     const pruned = pruneStalePlayers(session.players ?? [], session.hostId ?? null);
     const player = pruned.players.find((p) => p.id === playerId);
-    if (!player) return { ...session, players: pruned.players, hostId: pruned.hostId };
-    if ((player.role ?? "voter") === "spectator") {
-      return { ...session, players: pruned.players, hostId: pruned.hostId };
-    }
-    if (!session.deck.includes(value)) {
-      return { ...session, players: pruned.players, hostId: pruned.hostId };
-    }
+    const unchanged = { ...session, players: pruned.players, hostId: pruned.hostId };
+    if (!player) return unchanged;
+    if ((player.role ?? "voter") === "spectator") return unchanged;
+    if (session.revealed) return unchanged;
+    if (!session.deck.includes(value)) return unchanged;
 
-    const players = pruned.players.map((p) =>
-      p.id === playerId ? { ...p, vote: value, lastSeenAt: now() } : p
-    );
+    // Public doc only records *that* the player voted, never the value.
+    const players = pruned.players.map((p) => {
+      if (p.id !== playerId) return p;
+      const { vote: _legacy, ...rest } = p;
+      return { ...rest, hasVoted: true, votedAt: now(), lastSeenAt: now() };
+    });
     tx.update(ref, { players, hostId: pruned.hostId });
+    tx.set(votesRef(sessionId), { [playerId]: value }, { merge: true });
     return { ...session, players, hostId: pruned.hostId };
   });
 }
 
+/** Unrevealed votes keyed by playerId. Server-side use only (admin peek). */
+export async function getPrivateVotes(
+  sessionId: string
+): Promise<Record<string, string> | undefined> {
+  const sessionSnap = await sessionRef(sessionId).get();
+  if (!sessionSnap.exists) return undefined;
+  const votesSnap = await votesRef(sessionId).get();
+  const data = (votesSnap.exists ? votesSnap.data() : {}) as Record<string, string>;
+  const players = (sessionSnap.data() as Session).players ?? [];
+  const out: Record<string, string> = {};
+  for (const p of players) {
+    const v = data[p.id] ?? p.vote;
+    if (typeof v === "string") out[p.id] = v;
+  }
+  return out;
+}
+
 export async function revealVotes(sessionId: string): Promise<Session | undefined> {
   const ref = sessionRef(sessionId);
-  const snap = await ref.get();
-  if (!snap.exists) return undefined;
-  await ref.update({ revealed: true });
-  return { ...(snap.data() as Session), revealed: true };
+
+  return adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return undefined;
+    const session = snap.data() as Session;
+    if (session.revealed) return session;
+
+    const votesSnap = await tx.get(votesRef(sessionId));
+    const votes = (votesSnap.exists ? votesSnap.data() : {}) as Record<string, string>;
+
+    // Copy private votes into the public doc only now that cards are revealed.
+    const players = (session.players ?? []).map((p) => {
+      const v = votes[p.id] ?? p.vote;
+      return typeof v === "string" ? { ...p, vote: v, hasVoted: true } : p;
+    });
+    tx.update(ref, { revealed: true, players });
+    return { ...session, revealed: true, players };
+  });
 }
 
 export async function resetRound(sessionId: string): Promise<Session | undefined> {
@@ -253,8 +334,13 @@ export async function resetRound(sessionId: string): Promise<Session | undefined
   if (!snap.exists) return undefined;
 
   const session = snap.data() as Session;
-  const players = session.players.map(({ vote: _v, ...rest }) => rest) as Player[];
-  await ref.update({ revealed: false, players, reactions: {} });
+  const players = session.players.map(
+    ({ vote: _v, hasVoted: _h, votedAt: _t, ...rest }) => rest
+  ) as Player[];
+  await Promise.all([
+    ref.update({ revealed: false, players, reactions: {} }),
+    votesRef(sessionId).set({}),
+  ]);
   return { ...session, revealed: false, players, reactions: {} };
 }
 
@@ -337,7 +423,7 @@ export async function deleteSession(sessionId: string): Promise<boolean> {
   const ref = sessionRef(sessionId);
   const snap = await ref.get();
   if (!snap.exists) return false;
-  await ref.delete();
+  await Promise.all([ref.delete(), votesRef(sessionId).delete()]);
   return true;
 }
 
@@ -394,6 +480,7 @@ export async function deleteSessions(ids: string[]): Promise<number> {
     const batch = adminDb.batch();
     for (const id of chunk) {
       batch.delete(sessionRef(id));
+      batch.delete(votesRef(id));
     }
     await batch.commit();
     deleted += chunk.length;

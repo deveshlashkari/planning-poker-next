@@ -6,7 +6,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader } from "@/components/ui/loader";
-import { VoteSummary } from "@/components/vote-summary";
 import { ReactionPicker } from "@/components/reaction-picker";
 import { useFloatingReactions } from "@/components/floating-reactions";
 import type { ReactionEmoji, Session } from "@/app/api/sessions/store";
@@ -53,7 +52,7 @@ export function SessionActions({
 
   const participants = session.players.length;
   const voters = session.players.filter((p) => (p.role ?? "voter") === "voter");
-  const votes = voters.filter((p) => p.vote != null).length;
+  const votes = voters.filter((p) => p.hasVoted || p.vote != null).length;
   const hostMissing =
     !session.hostId || !session.players.some((p) => p.id === session.hostId);
   const canClaim = !isSpectator && hostMissing;
@@ -183,7 +182,6 @@ export function SessionActions({
 
   const postRevealExtras = session.revealed ? (
     <div className="mt-3 w-full space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800/60">
-      <VoteSummary session={session} />
       <ReactionPicker
         selected={session.reactions?.[playerId]}
         disabled={pending}

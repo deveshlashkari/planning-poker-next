@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
 import { cn } from "@/lib/utils";
+import { setAdminFlag } from "@/lib/admin-flag";
 
 type SessionRow = {
   id: string;
@@ -74,6 +75,7 @@ export default function GodmodePage() {
       const res = await fetch("/api/admin/me", { credentials: "include" });
       const data = (await res.json()) as { authenticated?: boolean };
       setAuthenticated(Boolean(data.authenticated));
+      setAdminFlag(Boolean(data.authenticated));
       return Boolean(data.authenticated);
     } catch {
       setAuthenticated(false);
@@ -136,6 +138,7 @@ export default function GodmodePage() {
       }
       setPassword("");
       setAuthenticated(true);
+      setAdminFlag(true);
       await loadSessions();
     } catch {
       setLoginError("Login failed");
@@ -147,6 +150,7 @@ export default function GodmodePage() {
   async function handleLogout() {
     await fetch("/api/admin/logout", { method: "POST", credentials: "include" });
     setAuthenticated(false);
+    setAdminFlag(false);
     setSessions([]);
     setSelected(new Set());
     setPage(1);
@@ -389,7 +393,7 @@ export default function GodmodePage() {
                         {s.createdByName ?? "—"}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400">
-                        {s.id.slice(0, 8)}…
+                        {s.id.length > 8 ? `${s.id.slice(0, 8)}…` : s.id}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-300">
                         {formatWhen(s.createdAt)}

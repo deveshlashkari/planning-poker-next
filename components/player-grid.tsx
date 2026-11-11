@@ -10,6 +10,8 @@ type PlayerGridProps = {
   session: Session;
   currentPlayerId?: string;
   centerContent?: ReactNode;
+  /** Admin-only: unrevealed votes keyed by playerId (translucent preview). */
+  peekVotes?: Record<string, string>;
 };
 
 function initials(name: string) {
@@ -80,6 +82,7 @@ type PlayerCardProps = {
   isHost: boolean;
   revealed: boolean;
   reaction?: ReactionEmoji;
+  peekVote?: string;
   sizes: SizeConfig;
   rowAlign: "end" | "start";
 };
@@ -91,11 +94,13 @@ function PlayerCard({
   isHost,
   revealed,
   reaction,
+  peekVote,
   sizes,
   rowAlign,
 }: PlayerCardProps) {
   const isSpectator = (player.role ?? "voter") === "spectator";
-  const hasVoted = player.vote != null;
+  const hasVoted = Boolean(player.hasVoted) || player.vote != null;
+  const peeking = !revealed && hasVoted && peekVote != null;
   const glyph = reactionGlyph(reaction);
 
   return (
@@ -136,7 +141,9 @@ function PlayerCard({
               sizes.cardText,
               !revealed
                 ? hasVoted
-                  ? "border-sky-400/90 bg-sky-500/80 text-white dark:text-sky-950"
+                  ? peeking
+                    ? "border-dashed border-sky-400/50 bg-sky-500/15 text-sky-700/80 dark:text-sky-200/80"
+                    : "border-sky-400/90 bg-sky-500/80 text-white dark:text-sky-950"
                   : "border-slate-300 bg-white/80 text-slate-400 dark:border-slate-700/60 dark:bg-slate-800/70 dark:text-slate-500"
                 : "border-sky-400 bg-sky-500 text-white shadow-[0_6px_22px_rgba(14,165,233,0.35)] dark:text-slate-950 dark:shadow-[0_6px_22px_rgba(56,189,248,0.45)]"
             )}
@@ -185,7 +192,10 @@ function PlayerCard({
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.15 }}
-                />
+                  className="tabular-nums"
+                >
+                  {peeking ? peekVote : null}
+                </motion.span>
               )}
             </AnimatePresence>
           </motion.div>
@@ -246,6 +256,7 @@ export function PlayerGrid({
   session,
   currentPlayerId,
   centerContent,
+  peekVotes,
 }: PlayerGridProps) {
   const { players, revealed, hostId, reactions } = session;
   const count = players.length;
@@ -268,6 +279,7 @@ export function PlayerGrid({
               isHost={player.id === hostId}
               revealed={revealed}
               reaction={reactions?.[player.id]}
+              peekVote={peekVotes?.[player.id]}
               sizes={sizes}
               rowAlign="end"
             />
@@ -297,6 +309,7 @@ export function PlayerGrid({
               isHost={player.id === hostId}
               revealed={revealed}
               reaction={reactions?.[player.id]}
+              peekVote={peekVotes?.[player.id]}
               sizes={sizes}
               rowAlign="start"
             />

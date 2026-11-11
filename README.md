@@ -73,6 +73,12 @@ service cloud.firestore {
     match /sessions/{sessionId} {
       allow read: if true;   // client SDK needs read access for real-time updates
       allow write: if false; // all writes go through server-side API routes (Admin SDK)
+
+      // Unrevealed votes live in sessions/{id}/private/votes and must never be
+      // readable by clients (the Admin SDK bypasses these rules).
+      match /private/{doc} {
+        allow read, write: if false;
+      }
     }
   }
 }
