@@ -34,6 +34,27 @@ export type Session = {
   createdByName: string | null;
   /** One reaction per player; cleared on new round */
   reactions?: Record<string, ReactionEmoji>;
+  /** Revealed rounds so far; missing on sessions from before history was recorded */
+  roundCount?: number;
+};
+
+/** Someone who has been in the room, kept after they leave. */
+export type PersonRecord = Pick<Player, "name" | "role" | "avatar" | "joinedAt"> & {
+  leftAt?: number;
+  /** Taken out by the host rather than leaving */
+  removed?: boolean;
+};
+
+/** Result of one revealed round. */
+export type RoundRecord = {
+  revealedAt: number;
+  /** Every voter in the room at the reveal; null means they didn't vote */
+  votes: { playerId: string; name: string; avatar?: string; value: string | null }[];
+};
+
+type SessionHistory = {
+  people?: Record<string, PersonRecord>;
+  rounds?: RoundRecord[];
 };
 
 const FIB_DECK = ["0", "1", "2", "3", "5", "8", "13", "20", "40", "100", "?"];
@@ -48,6 +69,18 @@ function sessionRef(id: string) {
  */
 function votesRef(id: string) {
   return sessionRef(id).collection("private").doc("votes");
+}
+
+/**
+ * Server-only document with everyone who joined and every revealed round.
+ * Shown in godmode only.
+ */
+function historyRef(id: string) {
+  return sessionRef(id).collection("private").doc("history");
+}
+
+function personRecord({ name, role, avatar, joinedAt }: Player): PersonRecord {
+  return { name, role: role ?? "voter", joinedAt, ...(avatar ? { avatar } : {}) };
 }
 
 const SHORT_ID_ALPHABET =
@@ -90,6 +123,7 @@ export async function createSession(name?: string): Promise<Session> {
     hostId: null,
     createdByName: null,
     reactions: {},
+    roundCount: 0,
   };
 
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -145,6 +179,13 @@ export async function joinSession(
       const player = avatar ? { ...existing, avatar } : existing;
       const players = currentPlayers.map((p) => (p.id === player.id ? player : p));
       tx.update(ref, { players, hostId, createdByName });
+      if (avatar) {
+        tx.set(
+          historyRef(id),
+          { people: { [player.id]: personRecord(player) } },
+          { merge: true }
+        );
+      }
       return {
         player,
         alreadyExists: true,
@@ -168,6 +209,7 @@ export async function joinSession(
 
     const next: Session = { ...session, players, hostId, createdByName };
     tx.update(ref, { players, hostId, createdByName });
+    tx.set(historyRef(id), { people: { [player.id]: personRecord(player) } }, { merge: true });
     return { player, alreadyExists: false, session: next };
   });
 }
@@ -183,6 +225,7 @@ export async function leaveSession(
     if (!snap.exists) return undefined;
 
     const session = snap.data() as Session;
+    const leaving = session.players?.find((p) => p.id === playerId);
     const players = (session.players ?? []).filter((p) => p.id !== playerId);
     let hostId = session.hostId ?? null;
 
@@ -193,6 +236,13 @@ export async function leaveSession(
     const next: Session = { ...session, players, hostId };
     tx.update(ref, { players, hostId });
     tx.set(votesRef(sessionId), { [playerId]: FieldValue.delete() }, { merge: true });
+    if (leaving) {
+      tx.set(
+        historyRef(sessionId),
+        { people: { [playerId]: { ...personRecord(leaving), leftAt: now() } } },
+        { merge: true }
+      );
+    }
     return next;
   });
 }
@@ -244,7 +294,24 @@ export async function revealVotes(sessionId: string): Promise<Session | undefine
       const v = votes[p.id] ?? p.vote;
       return typeof v === "string" ? { ...p, vote: v, hasVoted: true } : p;
     });
-    tx.update(ref, { revealed: true, players });
+    const voters = players.filter((p) => (p.role ?? "voter") === "voter");
+    if (!voters.some((p) => p.vote != null)) {
+      // Nobody voted: nothing worth keeping
+      tx.update(ref, { revealed: true, players });
+      return { ...session, revealed: true, players };
+    }
+
+    const round: RoundRecord = {
+      revealedAt: now(),
+      votes: voters.map((p) => ({
+        playerId: p.id,
+        name: p.name,
+        ...(p.avatar ? { avatar: p.avatar } : {}),
+        value: p.vote ?? null,
+      })),
+    };
+    tx.update(ref, { revealed: true, players, roundCount: FieldValue.increment(1) });
+    tx.set(historyRef(sessionId), { rounds: FieldValue.arrayUnion(round) }, { merge: true });
     return { ...session, revealed: true, players };
   });
 }
@@ -302,11 +369,17 @@ export async function removePlayer(
     const session = snap.data() as Session;
     if (session.hostId !== hostPlayerId || targetPlayerId === hostPlayerId) return session;
 
+    const target = session.players.find((p) => p.id === targetPlayerId);
+    if (!target) return session;
     const players = session.players.filter((p) => p.id !== targetPlayerId);
-    if (players.length === session.players.length) return session;
 
     tx.update(ref, { players });
     tx.set(votesRef(sessionId), { [targetPlayerId]: FieldValue.delete() }, { merge: true });
+    tx.set(
+      historyRef(sessionId),
+      { people: { [targetPlayerId]: { ...personRecord(target), leftAt: now(), removed: true } } },
+      { merge: true }
+    );
     return { ...session, players };
   });
 }
@@ -358,7 +431,11 @@ export async function deleteSession(sessionId: string): Promise<boolean> {
   const ref = sessionRef(sessionId);
   const snap = await ref.get();
   if (!snap.exists) return false;
-  await Promise.all([ref.delete(), votesRef(sessionId).delete()]);
+  await Promise.all([
+    ref.delete(),
+    votesRef(sessionId).delete(),
+    historyRef(sessionId).delete(),
+  ]);
   return true;
 }
 
@@ -370,6 +447,8 @@ export type SessionListItem = {
   hostId: string | null;
   createdByName: string | null;
   revealed: boolean;
+  /** Null for sessions from before history was recorded */
+  roundCount: number | null;
 };
 
 /** Best-effort creator name for older sessions without createdByName */
@@ -400,8 +479,64 @@ export async function listSessions(): Promise<SessionListItem[]> {
       hostId: data.hostId ?? null,
       createdByName: resolveCreatedByName(data),
       revealed: Boolean(data.revealed),
+      roundCount: data.roundCount ?? null,
     };
   });
+}
+
+export type SessionDetails = {
+  id: string;
+  name: string;
+  createdAt: number;
+  createdByName: string | null;
+  hostId: string | null;
+  deck: string[];
+  revealed: boolean;
+  roundCount: number | null;
+  people: (PersonRecord & {
+    id: string;
+    here: boolean;
+    /** Whether they voted in the current round; never what they voted */
+    hasVoted: boolean;
+  })[];
+  rounds: RoundRecord[];
+};
+
+/** Everything godmode shows about one session. Unrevealed votes are never included. */
+export async function getSessionDetails(id: string): Promise<SessionDetails | undefined> {
+  const [snap, historySnap] = await Promise.all([sessionRef(id).get(), historyRef(id).get()]);
+  if (!snap.exists) return undefined;
+
+  const session = snap.data() as Session;
+  const history = (historySnap.exists ? historySnap.data() : {}) as SessionHistory;
+  const current = new Map((session.players ?? []).map((p) => [p.id, p]));
+
+  // People who joined before history was recorded only exist in the live list
+  const people: Record<string, PersonRecord> = { ...history.people };
+  for (const p of current.values()) people[p.id] ??= personRecord(p);
+
+  return {
+    id,
+    name: session.name ?? "Untitled session",
+    createdAt: session.createdAt ?? 0,
+    createdByName: resolveCreatedByName(session),
+    hostId: session.hostId ?? null,
+    deck: session.deck ?? FIB_DECK,
+    revealed: Boolean(session.revealed),
+    roundCount: session.roundCount ?? null,
+    people: Object.entries(people)
+      .map(([personId, person]) => {
+        const player = current.get(personId);
+        return {
+          ...person,
+          id: personId,
+          here: Boolean(player),
+          hasVoted: Boolean(player?.hasVoted || player?.vote != null),
+        };
+      })
+      .sort((a, b) => a.joinedAt - b.joinedAt),
+    rounds: history.rounds ?? [],
+  };
 }
 
 export async function deleteSessions(ids: string[]): Promise<number> {
@@ -409,13 +544,14 @@ export async function deleteSessions(ids: string[]): Promise<number> {
   if (unique.length === 0) return 0;
 
   let deleted = 0;
-  // Firestore batch limit is 500
-  for (let i = 0; i < unique.length; i += 500) {
-    const chunk = unique.slice(i, i + 500);
+  // Firestore batch limit is 500 writes; each session takes three
+  for (let i = 0; i < unique.length; i += 150) {
+    const chunk = unique.slice(i, i + 150);
     const batch = adminDb.batch();
     for (const id of chunk) {
       batch.delete(sessionRef(id));
       batch.delete(votesRef(id));
+      batch.delete(historyRef(id));
     }
     await batch.commit();
     deleted += chunk.length;

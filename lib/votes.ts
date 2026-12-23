@@ -1,6 +1,6 @@
 import type { Player, Session } from "@/app/api/sessions/store";
 
-export function isSpectator(player: Player) {
+export function isSpectator(player: Pick<Player, "role">) {
   return (player.role ?? "voter") === "spectator";
 }
 
@@ -9,7 +9,10 @@ export function hasVoted(player: Player) {
 }
 
 /** Summary of a revealed round. */
-export function getVoteStats(session: Session) {
+export function getVoteStats(session: {
+  deck: Session["deck"];
+  players: Pick<Player, "role" | "vote">[];
+}) {
   const votes = session.players
     .filter((p) => !isSpectator(p))
     .flatMap((p) => (p.vote != null ? [p.vote] : []));

@@ -73,7 +73,7 @@ service cloud.firestore {
       allow read: if true;   // client SDK needs read access for real-time updates
       allow write: if false; // all writes go through server-side API routes (Admin SDK)
 
-      // Unrevealed votes live in sessions/{id}/private/votes and must never be
+      // Unrevealed votes and the godmode history live in sessions/{id}/private and must never be
       // readable by clients (the Admin SDK bypasses these rules).
       match /private/{doc} {
         allow read, write: if false;
@@ -135,6 +135,7 @@ components/
 ├── session-actions.tsx     # Table centre (progress, reveal, new round)
 ├── theme-toggle.tsx        # Light / dark mode button
 ├── join-screen.tsx         # Invitation page with live player card
+├── godmode/                # Session details panel for the admin page
 ├── landing/                # Landing page shapes and live demo table
 └── ui/                     # Shared primitives (Button, Input, Badge, Card)
 
