@@ -1,15 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion, MotionConfig } from "framer-motion";
+import { AnimatePresence, MotionConfig } from "framer-motion";
 import { ChevronLeft, ChevronRight, LogOut, RefreshCw, Search, Trash2 } from "lucide-react";
 import type { SessionListItem } from "@/app/api/sessions/store";
+import { GodmodeLogin } from "@/components/godmode/login";
 import { SessionDetailsPanel } from "@/components/godmode/session-details";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
 import { cn } from "@/lib/utils";
-import { FloatingThemeToggle, ThemeToggle } from "@/components/theme-toggle";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const PAGE_SIZE = 10;
 
@@ -25,9 +26,6 @@ function formatWhen(ts: number) {
 export default function GodmodePage() {
   const [checking, setChecking] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
-  const [password, setPassword] = useState("");
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loggingIn, setLoggingIn] = useState(false);
 
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -120,33 +118,6 @@ export default function GodmodePage() {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    if (loggingIn) return;
-    setLoggingIn(true);
-    setLoginError(null);
-    try {
-      const res = await fetch("/api/admin/login", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setLoginError(data.error ?? "Login failed");
-        return;
-      }
-      setPassword("");
-      setAuthenticated(true);
-      await loadSessions();
-    } catch {
-      setLoginError("Login failed");
-    } finally {
-      setLoggingIn(false);
-    }
-  }
-
   async function handleLogout() {
     await fetch("/api/admin/logout", { method: "POST", credentials: "include" });
     setAuthenticated(false);
@@ -211,51 +182,12 @@ export default function GodmodePage() {
 
   if (!authenticated) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4 py-16">
-        <FloatingThemeToggle />
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-sm rounded-3xl bg-white p-8 shadow-2xl shadow-violet-950/10 dark:bg-slate-900"
-        >
-          <div className="mb-6 flex flex-col items-center gap-2 text-center">
-            <span
-              aria-hidden
-              className="card-back mb-2 flex h-16 w-12 -rotate-6 items-center justify-center rounded-xl text-2xl text-white shadow-lg shadow-violet-600/30"
-            >
-              ♠
-            </span>
-            <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-50">
-              Godmode
-            </h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Enter the admin password to continue.
-            </p>
-          </div>
-
-          <form className="flex flex-col gap-4" onSubmit={handleLogin}>
-            <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-              Password
-              <Input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="h-11"
-                placeholder="Admin password"
-              />
-            </label>
-            {loginError && (
-              <p className="text-sm text-rose-500 dark:text-rose-400">{loginError}</p>
-            )}
-            <Button type="submit" disabled={loggingIn} className="h-11 w-full">
-              {loggingIn ? "Signing in…" : "Enter godmode"}
-            </Button>
-          </form>
-        </motion.div>
-        {loggingIn && <Loader fullscreen label="Signing in…" />}
-      </main>
+      <GodmodeLogin
+        onSuccess={() => {
+          setAuthenticated(true);
+          void loadSessions();
+        }}
+      />
     );
   }
 

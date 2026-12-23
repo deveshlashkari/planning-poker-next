@@ -135,7 +135,7 @@ components/
 ├── session-actions.tsx     # Table centre (progress, reveal, new round)
 ├── theme-toggle.tsx        # Light / dark mode button
 ├── join-screen.tsx         # Invitation page with live player card
-├── godmode/                # Session details panel for the admin page
+├── godmode/                # Admin login and session details panel
 ├── landing/                # Landing page shapes and live demo table
 └── ui/                     # Shared primitives (Button, Input, Badge, Card)
 
