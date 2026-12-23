@@ -7,61 +7,64 @@ const CARD_VALUES = ['0', '1', '2', '3', '5', '8', '13', '20', '40', '100', '?']
 
 type DeckProps = {
   selected?: string;
-  disabled?: boolean;
   /** True while a vote API call is in flight */
   voting?: boolean;
   onSelect: (value: string) => void;
 };
 
-export function Deck({ selected, disabled, voting = false, onSelect }: DeckProps) {
-  const locked = disabled || voting;
-
+export function Deck({ selected, voting = false, onSelect }: DeckProps) {
   return (
-    <div className="flex w-full flex-wrap items-end justify-center gap-2 py-1 sm:gap-3">
-      {CARD_VALUES.map((value, index) => {
-        const isActive = selected === value;
-        const isPending = voting && isActive;
+    <div>
+      <p className="mb-5 text-center text-sm font-medium text-slate-600 dark:text-slate-300">
+        {selected ? 'Changed your mind? Pick another card' : 'Choose your card'}
+      </p>
+      <div className="flex flex-wrap items-end justify-center gap-x-2 gap-y-3 sm:gap-2.5">
+        {CARD_VALUES.map((value, index) => {
+          const isActive = selected === value;
+          const isPending = voting && isActive;
 
-        return (
-          <motion.button
-            key={value}
-            type="button"
-            disabled={locked}
-            initial={{ y: 20, opacity: 0, scale: 0.9 }}
-            animate={{ y: 0, opacity: 1, scale: 1 }}
-            transition={{
-              duration: 0.35,
-              delay: index * 0.04,
-              ease: [0.16, 1, 0.3, 1],
-            }}
-            whileHover={!locked ? { y: -8, scale: 1.06 } : undefined}
-            whileTap={!locked ? { scale: 0.94, y: 0 } : undefined}
-            className={cn(
-              'relative flex h-14 w-9 items-center justify-center overflow-visible rounded-xl border text-sm font-semibold shadow-lg backdrop-blur-sm transition-colors',
-              'sm:h-20 sm:w-13 sm:rounded-2xl sm:text-xl',
-              'border-slate-300 bg-white/90 text-slate-700 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-600',
-              'dark:border-slate-700/80 dark:bg-slate-900/90 dark:text-slate-100 dark:hover:border-sky-400/80 dark:hover:bg-slate-800 dark:hover:text-sky-200',
-              isActive &&
-                'border-sky-500 bg-sky-500 text-white shadow-[0_8px_24px_rgba(14,165,233,0.35)] hover:border-sky-400 hover:bg-sky-400 dark:text-slate-950 dark:shadow-[0_8px_24px_rgba(56,189,248,0.4)]',
-              locked && !isPending && 'cursor-not-allowed opacity-45',
-              isPending && 'z-10 border-transparent opacity-100 disabled:cursor-default'
-            )}
-            onClick={() => onSelect(value)}
-            aria-busy={isPending || undefined}
-          >
-            {/* Chasing border while vote is saving */}
-            {isPending && (
-              <span
-                aria-hidden
-                className="vote-pending-ring pointer-events-none absolute -inset-[3px] rounded-[0.9rem] sm:rounded-[1.15rem]"
+          return (
+            // Outer element deals the card in, inner one handles hover and selection
+            <motion.div
+              key={value}
+              initial={{ y: 90, opacity: 0, rotate: (index - 5) * 4 }}
+              animate={{ y: 0, opacity: 1, rotate: 0 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 20, delay: index * 0.035 }}
+            >
+              <motion.button
+                type="button"
+                disabled={voting}
+                initial={false}
+                animate={{ y: isActive ? -12 : 0 }}
+                whileHover={voting ? undefined : { y: isActive ? -14 : -9, rotate: isActive ? 0 : -2 }}
+                whileTap={voting ? undefined : { scale: 0.92 }}
+                transition={{ type: 'spring', stiffness: 500, damping: 22 }}
+                aria-pressed={isActive}
+                aria-busy={isPending || undefined}
+                onClick={() => onSelect(value)}
+                className={cn(
+                  'relative flex h-15 w-11 items-center justify-center rounded-xl border text-base font-bold tabular-nums shadow-md transition-colors sm:h-20 sm:w-13 sm:text-lg',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950',
+                  isActive
+                    ? 'border-violet-600 bg-violet-600 text-white shadow-lg shadow-violet-600/40'
+                    : 'border-slate-200 bg-white text-violet-700 hover:border-violet-400 dark:border-slate-700 dark:bg-slate-900 dark:text-violet-300 dark:hover:border-violet-400'
+                )}
               >
-                <span className="vote-pending-spin" />
-              </span>
-            )}
-            <span className="relative z-10">{value}</span>
-          </motion.button>
-        );
-      })}
+                {/* Chasing border while vote is saving */}
+                {isPending && (
+                  <span
+                    aria-hidden
+                    className="vote-pending-ring pointer-events-none absolute -inset-[3px] rounded-[0.9rem]"
+                  >
+                    <span className="vote-pending-spin" />
+                  </span>
+                )}
+                <span className="relative z-10">{value}</span>
+              </motion.button>
+            </motion.div>
+          );
+        })}
+      </div>
     </div>
   );
 }

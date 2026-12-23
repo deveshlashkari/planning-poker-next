@@ -5,6 +5,7 @@ import {
   resetRound,
   transferHost,
   claimHost,
+  removePlayer,
   setReaction,
   type ReactionEmoji,
 } from "../../../sessions/store";
@@ -29,6 +30,7 @@ export async function POST(req: Request, { params }: Params) {
     | "reset"
     | "transfer"
     | "claim"
+    | "remove"
     | "react"
     | undefined;
 
@@ -58,6 +60,16 @@ export async function POST(req: Request, { params }: Params) {
       return NextResponse.json({ error: "playerId is required" }, { status: 400 });
     }
     updated = (await claimHost(id, playerId)) ?? session;
+  } else if (action === "remove") {
+    const playerId = body?.playerId as string | undefined;
+    const targetPlayerId = body?.targetPlayerId as string | undefined;
+    if (!playerId || !targetPlayerId) {
+      return NextResponse.json(
+        { error: "playerId and targetPlayerId are required" },
+        { status: 400 }
+      );
+    }
+    updated = (await removePlayer(id, playerId, targetPlayerId)) ?? session;
   } else if (action === "react") {
     const playerId = body?.playerId as string | undefined;
     const emoji = body?.emoji as ReactionEmoji | undefined;

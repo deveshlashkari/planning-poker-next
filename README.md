@@ -11,10 +11,10 @@ Built with **Next.js 16**, **Firebase Firestore**, **Framer Motion**, and **Tail
 - **Instant sessions** — create a room in one click and share the link
 - **Real-time sync** — votes and reveals update live for everyone via Firestore `onSnapshot`
 - **No accounts** — players join by name only
-- **Host controls** — reveal cards, start a new round, or close the session
+- **Host controls** — reveal cards, start a new round, remove a player, or close the session
 - **Light & dark mode** — toggleable, persisted to `localStorage`
 - **Fully responsive** — works on desktop, tablet, and mobile
-- **Animated UI** — star field background, card flip animations, spring-based interactions
+- **Animated UI** — geometric landing page, card flip animations, spring-based interactions
 
 ---
 
@@ -26,7 +26,6 @@ Built with **Next.js 16**, **Firebase Firestore**, **Framer Motion**, and **Tail
 | Database | Firebase Firestore |
 | Styling | Tailwind CSS v4 |
 | Animations | Framer Motion |
-| Particles | tsparticles |
 | Icons | Lucide React |
 | Deployment | Vercel |
 
@@ -126,10 +125,17 @@ app/
 
 components/
 ├── deck.tsx                # Fibonacci card row
+├── avatar-art.tsx          # Artwork for the pickable avatars (list in lib/avatars.ts)
+├── avatar-picker.tsx       # Avatar picker on the join screen
+├── player-avatar.tsx       # Picked avatar, or one generated from the player's name
 ├── player-grid.tsx         # Player cards arranged around the table
-├── session-actions.tsx     # Host controls (reveal, new round, close)
-├── star-background.tsx     # Animated star/particle background (dark mode only)
+├── player-sidebar.tsx      # Waiting / voted / watching lists
+├── results-panel.tsx       # Average, vote spread and agreement after reveal
+├── room-header.tsx         # Invite, sound, theme and room menu (transfer, remove, leave, close)
+├── session-actions.tsx     # Table centre (progress, reveal, new round)
 ├── theme-toggle.tsx        # Light / dark mode button
+├── join-screen.tsx         # Invitation page with live player card
+├── landing/                # Landing page shapes and live demo table
 └── ui/                     # Shared primitives (Button, Input, Badge, Card)
 
 hooks/
@@ -138,6 +144,8 @@ hooks/
 └── useTheme.ts             # Theme toggle with localStorage persistence
 
 lib/
+├── avatars.ts              # Avatars people can pick
+├── sounds.ts               # Countdown and reveal sounds (Web Audio, no files)
 ├── firebase.ts             # Client-side Firebase SDK init
 └── firebase-admin.ts       # Server-side Firebase Admin SDK init
 

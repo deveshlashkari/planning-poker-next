@@ -1,74 +1,64 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { InfinitySpin } from "react-loader-spinner";
+import { Suit, type SuitName } from "@/components/landing/shapes";
 import { cn } from "@/lib/utils";
 
 type LoaderProps = {
-  /** Optional status text under the spinner */
+  /** Optional status text under the cards */
   label?: string;
   /** Full-viewport dimmed overlay (blocks interaction) */
   fullscreen?: boolean;
-  /**
-   * Approximate display width in px (clamped for small screens).
-   * InfinitySpin’s path is drawn for a fixed viewBox — we scale via CSS.
-   */
+  /** Card height in px */
   size?: number;
-  className?: string;
 };
 
-const SKY = "#0ea5e9"; // sky-500 — matches primary UI accent
-/** Native InfinitySpin design width — keep this so the path stays centered in the viewBox */
-const INFINITY_NATIVE_WIDTH = 200;
+const CARDS: { suit: SuitName; color: string }[] = [
+  { suit: "spade", color: "bg-violet-600 text-white" },
+  { suit: "heart", color: "bg-rose-400 text-white" },
+  { suit: "diamond", color: "bg-amber-400 text-violet-700" },
+  { suit: "club", color: "bg-teal-400 text-white" },
+];
 
-export function Loader({
-  label,
-  fullscreen = false,
-  size = 220,
-  className,
-}: LoaderProps) {
-  const displayWidth = `min(${size}px, 55vw)`;
-
-  const spinner = (
+/** A little deck that keeps shuffling: the front card slides out and goes to the back. */
+export function Loader({ label, fullscreen = false, size = 104 }: LoaderProps) {
+  const deck = (
     <div
-      className={cn(
-        "flex w-full flex-col items-center justify-center gap-3",
-        className
-      )}
+      className="flex flex-col items-center justify-center gap-7"
       role="status"
       aria-live="polite"
       aria-busy="true"
     >
-      {/*
-        InfinitySpin only accepts `width`/`color`. Passing a larger width expands
-        the viewBox and left-shifts the fixed path — so we keep native width and
-        scale the SVG with CSS instead.
-      */}
-      <div
-        className="flex items-center justify-center [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:w-full"
-        style={{ width: displayWidth }}
-      >
-        <InfinitySpin width={String(INFINITY_NATIVE_WIDTH)} color={SKY} />
+      <div aria-hidden className="relative isolate" style={{ height: size, width: size * 0.72 }}>
+        {CARDS.map(({ suit, color }, i) => (
+          <span
+            key={suit}
+            className={cn(
+              "loader-card absolute inset-0 flex items-center justify-center rounded-2xl shadow-lg shadow-violet-950/15",
+              color
+            )}
+            style={{ animationDelay: `${i * -0.7}s` }}
+          >
+            <Suit name={suit} className="h-2/5" />
+          </span>
+        ))}
       </div>
       {label ? (
-        <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
+        <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
           {label}
         </span>
       ) : null}
     </div>
   );
 
-  if (!fullscreen) return spinner;
-
-  // Portal to body so parent transforms (e.g. Framer Motion) don't trap `fixed`
-  const overlay = (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/80 backdrop-blur-sm dark:bg-slate-950/80">
-      <div className="flex max-w-[min(100%,20rem)] flex-col items-center justify-center px-6">
-        {spinner}
-      </div>
-    </div>
-  );
+  if (!fullscreen) return deck;
 
   if (typeof document === "undefined") return null;
-  return createPortal(overlay, document.body);
+  // Portal to body so parent transforms (e.g. Framer Motion) don't trap `fixed`
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 px-6 backdrop-blur-md dark:bg-slate-950/85">
+      {deck}
+    </div>,
+    document.body
+  );
 }

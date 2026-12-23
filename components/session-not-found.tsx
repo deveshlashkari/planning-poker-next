@@ -4,6 +4,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Home } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FloatingThemeToggle } from "@/components/theme-toggle";
 
 type SessionNotFoundProps = {
   /** Optional override for the supporting sentence */
@@ -13,6 +14,7 @@ type SessionNotFoundProps = {
 export function SessionNotFound({ message }: SessionNotFoundProps) {
   return (
     <main className="relative flex flex-1 flex-col items-center justify-center px-4 py-12 text-center">
+      <FloatingThemeToggle />
       <motion.div
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}

@@ -3,6 +3,15 @@
 /* Enable class-based dark mode: applies dark: variants when an ancestor has class="dark" */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Softer violet than Tailwind's default */
+@theme {
+  --color-violet-300: #c3b1f0;
+  --color-violet-400: #a48ae6;
+  --color-violet-500: #8564dc;
+  --color-violet-600: #6f49d0;
+  --color-violet-700: #5d3ab8;
+}
+
 html,
 body,
 :root {
@@ -25,12 +34,12 @@ body {
   box-sizing: border-box;
 }
 
-/* Let the sticky deck clear the iOS home bar */
-.deck-sticky {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+/* Let the bottom panel clear the iOS home bar */
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
-/* Vote pending: a sky “comet” line racing around the selected card */
+/* Vote pending: a violet “comet” line racing around the selected card */
 @keyframes vote-border-spin {
   to {
     transform: rotate(360deg);
@@ -48,10 +57,10 @@ body {
   background: conic-gradient(
     from 0deg,
     transparent 0deg 240deg,
-    rgb(125 211 252 / 0.15) 280deg,
-    #7dd3fc 310deg,
-    #0ea5e9 335deg,
-    #38bdf8 360deg
+    rgb(196 181 253 / 0.15) 280deg,
+    #c4b5fd 310deg,
+    #ffffff 335deg,
+    #a78bfa 360deg
   );
   animation: vote-border-spin 0.85s linear infinite;
 }
@@ -62,5 +71,71 @@ body {
   position: absolute;
   inset: 2.5px;
   border-radius: inherit;
-  background: #0ea5e9; /* sky-500 — matches selected card fill */
+  background: #6f49d0; /* violet-600 — matches selected card fill */
+}
+
+/* Patterned back of a face-down card */
+.card-back {
+  background:
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.09) 0 4px, transparent 4px 9px),
+    linear-gradient(145deg, #8564dc, #5d3ab8);
+}
+
+/* Avatars blink now and then */
+@keyframes avatar-blink {
+  0%, 94%, 100% { transform: scaleY(1); }
+  97% { transform: scaleY(0.1); }
+}
+
+.avatar-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: avatar-blink 5s infinite;
+}
+
+/* “Still thinking” dots on empty seats */
+@keyframes thinking-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+
+.thinking-dot {
+  animation: thinking-dot 1.4s ease-in-out infinite;
+}
+
+/* Everyone has voted: the table glows until the host reveals */
+@keyframes table-ready {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(111 73 208 / 0.35); }
+  50% { box-shadow: 0 0 0 12px rgb(111 73 208 / 0); }
+}
+
+.table-ready {
+  animation: table-ready 1.6s ease-out infinite;
+}
+
+/* Loader: the front card slides out, tucks in at the back, then works its way forward */
+@keyframes loader-shuffle {
+  0% { transform: none; z-index: 4; }
+  11% { transform: translate(92%, -6%) rotate(16deg); z-index: 4; }
+  12% { transform: translate(92%, -6%) rotate(16deg); z-index: 0; }
+  25%, 37% { transform: translateY(-24%) scale(0.76); z-index: 1; }
+  50%, 62% { transform: translateY(-16%) scale(0.84); z-index: 2; }
+  75%, 87% { transform: translateY(-8%) scale(0.92); z-index: 3; }
+  100% { transform: none; z-index: 4; }
+}
+
+.loader-card {
+  animation: loader-shuffle 2.8s cubic-bezier(0.5, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader-card {
+    animation-play-state: paused;
+  }
+
+  .avatar-eyes,
+  .thinking-dot,
+  .table-ready {
+    animation: none;
+  }
 }

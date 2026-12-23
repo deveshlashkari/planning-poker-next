@@ -14,7 +14,7 @@ type ConfettiPiece = {
   vr: number;
 };
 
-const COLORS = ["#0ea5e9", "#38bdf8", "#34d399", "#fbbf24", "#f472b6", "#a78bfa"];
+const COLORS = ["#7c3aed", "#38bdf8", "#34d399", "#fbbf24", "#f472b6", "#a78bfa"];
 
 /**
  * Lightweight canvas confetti — no extra dependency.

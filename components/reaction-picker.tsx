@@ -43,8 +43,8 @@ export function ReactionPicker({
           className={cn(
             "flex h-10 w-10 items-center justify-center rounded-xl border text-lg transition-colors",
             selected === emoji
-              ? "border-sky-400 bg-sky-500/15 ring-2 ring-sky-500/30"
-              : "border-slate-300 bg-white/80 hover:border-sky-400 hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-900/70 dark:hover:bg-slate-800",
+              ? "border-violet-400 bg-violet-500/15 ring-2 ring-violet-500/30"
+              : "border-slate-300 bg-white/80 hover:border-violet-400 hover:bg-violet-50 dark:border-slate-700 dark:bg-slate-900/70 dark:hover:bg-slate-800",
             disabled && "cursor-not-allowed opacity-50"
           )}
         >

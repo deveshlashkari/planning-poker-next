@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession, joinSession, type PlayerRole } from "../../../sessions/store";
+import { isAvatarId } from "@/lib/avatars";
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -23,7 +24,9 @@ export async function POST(req: Request, { params }: Params) {
     body?.role === "spectator" ? "spectator" : "voter";
   const asHost = body?.asHost === true || body?.asHost === "1";
 
-  const result = await joinSession(id, name, { role, asHost });
+  const avatar = isAvatarId(body?.avatar) ? body.avatar : undefined;
+
+  const result = await joinSession(id, name, { role, asHost, avatar });
   if (!result) {
     return NextResponse.json({ error: "Unable to join session" }, { status: 400 });
   }

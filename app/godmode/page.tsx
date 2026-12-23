@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loader } from "@/components/ui/loader";
 import { cn } from "@/lib/utils";
-import { setAdminFlag } from "@/lib/admin-flag";
+import { FloatingThemeToggle } from "@/components/theme-toggle";
 
 type SessionRow = {
   id: string;
@@ -75,7 +75,6 @@ export default function GodmodePage() {
       const res = await fetch("/api/admin/me", { credentials: "include" });
       const data = (await res.json()) as { authenticated?: boolean };
       setAuthenticated(Boolean(data.authenticated));
-      setAdminFlag(Boolean(data.authenticated));
       return Boolean(data.authenticated);
     } catch {
       setAuthenticated(false);
@@ -138,7 +137,6 @@ export default function GodmodePage() {
       }
       setPassword("");
       setAuthenticated(true);
-      setAdminFlag(true);
       await loadSessions();
     } catch {
       setLoginError("Login failed");
@@ -150,7 +148,6 @@ export default function GodmodePage() {
   async function handleLogout() {
     await fetch("/api/admin/logout", { method: "POST", credentials: "include" });
     setAuthenticated(false);
-    setAdminFlag(false);
     setSessions([]);
     setSelected(new Set());
     setPage(1);
@@ -212,13 +209,14 @@ export default function GodmodePage() {
   if (!authenticated) {
     return (
       <main className="flex flex-1 items-center justify-center px-4 py-16">
+        <FloatingThemeToggle />
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           className="w-full max-w-sm rounded-2xl border border-slate-200/80 bg-white/90 p-8 shadow-lg backdrop-blur-xl dark:border-slate-800/80 dark:bg-slate-950/80"
         >
           <div className="mb-6 flex flex-col items-center gap-2 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-300">
               <Shield className="h-6 w-6" />
             </div>
             <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-50">
@@ -257,6 +255,7 @@ export default function GodmodePage() {
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6">
+      <FloatingThemeToggle />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-50">
@@ -288,7 +287,7 @@ export default function GodmodePage() {
         <div className="text-sm text-slate-600 dark:text-slate-300">
           {sessions.length} session{sessions.length === 1 ? "" : "s"}
           {selectedCount > 0 && (
-            <span className="ml-2 font-medium text-sky-600 dark:text-sky-300">
+            <span className="ml-2 font-medium text-violet-600 dark:text-violet-300">
               · {selectedCount} selected
             </span>
           )}
@@ -360,7 +359,7 @@ export default function GodmodePage() {
                         checked={pageAllSelected}
                         onChange={togglePage}
                         aria-label="Select all on this page"
-                        className="h-4 w-4 rounded border-slate-300 accent-sky-500"
+                        className="h-4 w-4 rounded border-slate-300 accent-violet-500"
                       />
                     </th>
                     <th className="px-4 py-3 font-medium">Name</th>
@@ -383,7 +382,7 @@ export default function GodmodePage() {
                           checked={selected.has(s.id)}
                           onChange={() => toggleOne(s.id)}
                           aria-label={`Select ${s.name}`}
-                          className="h-4 w-4 rounded border-slate-300 accent-sky-500"
+                          className="h-4 w-4 rounded border-slate-300 accent-violet-500"
                         />
                       </td>
                       <td className="max-w-[180px] truncate px-4 py-3 font-medium text-slate-900 dark:text-slate-50">

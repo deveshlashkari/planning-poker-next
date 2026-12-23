@@ -32,7 +32,7 @@ export async function createSession(
 export async function joinSession(
   sessionId: string,
   name: string,
-  options?: { role?: PlayerRole; asHost?: boolean }
+  options?: { role?: PlayerRole; asHost?: boolean; avatar?: string }
 ): Promise<JoinSessionResult> {
   const res = await fetch(`/api/sessions/${sessionId}/join`, {
     method: "POST",
@@ -41,6 +41,7 @@ export async function joinSession(
       name,
       role: options?.role ?? "voter",
       asHost: options?.asHost ?? false,
+      avatar: options?.avatar,
     }),
   });
   if (!res.ok) throw new Error("Failed to join session");
@@ -57,19 +58,6 @@ export async function leaveSession(
     body: JSON.stringify({ playerId }),
   });
   if (!res.ok) throw new Error("Failed to leave session");
-  return res.json() as Promise<ActionResult>;
-}
-
-export async function sendPresence(
-  sessionId: string,
-  playerId: string
-): Promise<ActionResult> {
-  const res = await fetch(`/api/sessions/${sessionId}/presence`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ playerId }),
-  });
-  if (!res.ok) throw new Error("Failed to update presence");
   return res.json() as Promise<ActionResult>;
 }
 
@@ -131,6 +119,20 @@ export async function claimHost(
     body: JSON.stringify({ action: "claim", playerId }),
   });
   if (!res.ok) throw new Error("Failed to claim host");
+  return res.json() as Promise<ActionResult>;
+}
+
+export async function removePlayer(
+  sessionId: string,
+  playerId: string,
+  targetPlayerId: string
+): Promise<ActionResult> {
+  const res = await fetch(`/api/sessions/${sessionId}/control`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "remove", playerId, targetPlayerId }),
+  });
+  if (!res.ok) throw new Error("Failed to remove player");
   return res.json() as Promise<ActionResult>;
 }
 

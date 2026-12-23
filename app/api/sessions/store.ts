@@ -16,11 +16,10 @@ export type Player = {
   vote?: string;
   /** True once the player has cast a vote this round (value is not exposed). */
   hasVoted?: boolean;
-  /** Timestamp of the latest vote change (lets admin peek detect re-votes). */
-  votedAt?: number;
   role: PlayerRole;
+  /** Picked avatar (see lib/avatars.ts); without one it is generated from the name */
+  avatar?: string;
   joinedAt: number;
-  lastSeenAt: number;
 };
 
 export type Session = {
@@ -38,9 +37,6 @@ export type Session = {
 };
 
 const FIB_DECK = ["0", "1", "2", "3", "5", "8", "13", "20", "40", "100", "?"];
-
-/** Drop players who haven't heartbeated within this window */
-export const PRESENCE_TIMEOUT_MS = 10_800_000;
 
 function sessionRef(id: string) {
   return adminDb.collection("sessions").doc(id);
@@ -84,27 +80,6 @@ function pickNextHost(players: Player[]): string | null {
   return voters[0]?.id ?? null;
 }
 
-/**
- * Remove ghosts (stale lastSeenAt). If host was pruned, reassign hostId.
- * Mutates nothing — returns new players + hostId.
- */
-function pruneStalePlayers(
-  players: Player[],
-  hostId: string | null,
-  at = now()
-): { players: Player[]; hostId: string | null; pruned: boolean } {
-  const alive = players.filter((p) => {
-    const seen = p.lastSeenAt ?? p.joinedAt ?? 0;
-    return at - seen < PRESENCE_TIMEOUT_MS;
-  });
-  const pruned = alive.length !== players.length;
-  let nextHost = hostId;
-  if (pruned && hostId && !alive.some((p) => p.id === hostId)) {
-    nextHost = pickNextHost(alive);
-  }
-  return { players: alive, hostId: nextHost, pruned };
-}
-
 export async function createSession(name?: string): Promise<Session> {
   const base = {
     createdAt: now(),
@@ -142,54 +117,50 @@ export async function getSession(id: string): Promise<Session | undefined> {
 export async function joinSession(
   id: string,
   name: string,
-  options?: { role?: PlayerRole; asHost?: boolean }
+  options?: { role?: PlayerRole; asHost?: boolean; avatar?: string }
 ): Promise<{ player: Player; alreadyExists: boolean; session: Session } | undefined> {
   const ref = sessionRef(id);
   const role: PlayerRole = options?.role === "spectator" ? "spectator" : "voter";
   const asHost = Boolean(options?.asHost);
+  const avatar = options?.avatar;
 
   return adminDb.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return undefined;
 
     const session = snap.data() as Session;
-    const pruned = pruneStalePlayers(session.players ?? [], session.hostId ?? null);
+    const currentPlayers = session.players ?? [];
+    let hostId = session.hostId ?? null;
+    let createdByName = session.createdByName ?? null;
 
-    const existing = pruned.players.find(
+    const existing = currentPlayers.find(
       (p) => p.name.toLowerCase() === name.trim().toLowerCase()
     );
     if (existing) {
-      // Refresh presence on re-join with same name
-      const players = pruned.players.map((p) =>
-        p.id === existing.id ? { ...p, lastSeenAt: now() } : p
-      );
-      let hostId = pruned.hostId;
-      let createdByName = session.createdByName ?? null;
+      // Re-joining with the same name returns to the same seat
       if (asHost && !hostId && (existing.role ?? "voter") === "voter") {
         hostId = existing.id;
         if (!createdByName) createdByName = existing.name;
       }
-      const next: Session = { ...session, players, hostId, createdByName };
+      const player = avatar ? { ...existing, avatar } : existing;
+      const players = currentPlayers.map((p) => (p.id === player.id ? player : p));
       tx.update(ref, { players, hostId, createdByName });
       return {
-        player: players.find((p) => p.id === existing.id)!,
+        player,
         alreadyExists: true,
-        session: next,
+        session: { ...session, players, hostId, createdByName },
       };
     }
 
-    const t = now();
     const player: Player = {
       id: crypto.randomUUID(),
       name: name.trim().slice(0, 32),
       role,
-      joinedAt: t,
-      lastSeenAt: t,
+      ...(avatar ? { avatar } : {}),
+      joinedAt: now(),
     };
 
-    const players = [...pruned.players, player];
-    let hostId = pruned.hostId;
-    let createdByName = session.createdByName ?? null;
+    const players = [...currentPlayers, player];
     if (asHost && role === "voter" && !hostId) {
       hostId = player.id;
       if (!createdByName) createdByName = player.name;
@@ -212,9 +183,8 @@ export async function leaveSession(
     if (!snap.exists) return undefined;
 
     const session = snap.data() as Session;
-    const pruned = pruneStalePlayers(session.players ?? [], session.hostId ?? null);
-    let players = pruned.players.filter((p) => p.id !== playerId);
-    let hostId = pruned.hostId;
+    const players = (session.players ?? []).filter((p) => p.id !== playerId);
+    let hostId = session.hostId ?? null;
 
     if (hostId === playerId) {
       hostId = pickNextHost(players);
@@ -223,36 +193,6 @@ export async function leaveSession(
     const next: Session = { ...session, players, hostId };
     tx.update(ref, { players, hostId });
     tx.set(votesRef(sessionId), { [playerId]: FieldValue.delete() }, { merge: true });
-    return next;
-  });
-}
-
-export async function touchPresence(
-  sessionId: string,
-  playerId: string
-): Promise<Session | undefined> {
-  const ref = sessionRef(sessionId);
-
-  return adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists) return undefined;
-
-    const session = snap.data() as Session;
-    const pruned = pruneStalePlayers(session.players ?? [], session.hostId ?? null);
-
-    if (!pruned.players.some((p) => p.id === playerId)) {
-      // Player already pruned / not in session
-      if (pruned.pruned) {
-        tx.update(ref, { players: pruned.players, hostId: pruned.hostId });
-      }
-      return { ...session, players: pruned.players, hostId: pruned.hostId };
-    }
-
-    const players = pruned.players.map((p) =>
-      p.id === playerId ? { ...p, lastSeenAt: now() } : p
-    );
-    const next: Session = { ...session, players, hostId: pruned.hostId };
-    tx.update(ref, { players, hostId: pruned.hostId });
     return next;
   });
 }
@@ -269,41 +209,22 @@ export async function setVote(
     if (!snap.exists) return undefined;
 
     const session = snap.data() as Session;
-    const pruned = pruneStalePlayers(session.players ?? [], session.hostId ?? null);
-    const player = pruned.players.find((p) => p.id === playerId);
-    const unchanged = { ...session, players: pruned.players, hostId: pruned.hostId };
-    if (!player) return unchanged;
-    if ((player.role ?? "voter") === "spectator") return unchanged;
-    if (session.revealed) return unchanged;
-    if (!session.deck.includes(value)) return unchanged;
+    const player = session.players.find((p) => p.id === playerId);
+    if (!player) return session;
+    if ((player.role ?? "voter") === "spectator") return session;
+    if (session.revealed) return session;
+    if (!session.deck.includes(value)) return session;
 
     // Public doc only records *that* the player voted, never the value.
-    const players = pruned.players.map((p) => {
+    const players = session.players.map((p) => {
       if (p.id !== playerId) return p;
       const { vote: _legacy, ...rest } = p;
-      return { ...rest, hasVoted: true, votedAt: now(), lastSeenAt: now() };
+      return { ...rest, hasVoted: true };
     });
-    tx.update(ref, { players, hostId: pruned.hostId });
+    tx.update(ref, { players });
     tx.set(votesRef(sessionId), { [playerId]: value }, { merge: true });
-    return { ...session, players, hostId: pruned.hostId };
+    return { ...session, players };
   });
-}
-
-/** Unrevealed votes keyed by playerId. Server-side use only (admin peek). */
-export async function getPrivateVotes(
-  sessionId: string
-): Promise<Record<string, string> | undefined> {
-  const sessionSnap = await sessionRef(sessionId).get();
-  if (!sessionSnap.exists) return undefined;
-  const votesSnap = await votesRef(sessionId).get();
-  const data = (votesSnap.exists ? votesSnap.data() : {}) as Record<string, string>;
-  const players = (sessionSnap.data() as Session).players ?? [];
-  const out: Record<string, string> = {};
-  for (const p of players) {
-    const v = data[p.id] ?? p.vote;
-    if (typeof v === "string") out[p.id] = v;
-  }
-  return out;
 }
 
 export async function revealVotes(sessionId: string): Promise<Session | undefined> {
@@ -335,7 +256,7 @@ export async function resetRound(sessionId: string): Promise<Session | undefined
 
   const session = snap.data() as Session;
   const players = session.players.map(
-    ({ vote: _v, hasVoted: _h, votedAt: _t, ...rest }) => rest
+    ({ vote: _v, hasVoted: _h, ...rest }) => rest
   ) as Player[];
   await Promise.all([
     ref.update({ revealed: false, players, reactions: {} }),
@@ -366,6 +287,30 @@ export async function transferHost(
   });
 }
 
+/** Host only: take another player out of the room, along with their vote. */
+export async function removePlayer(
+  sessionId: string,
+  hostPlayerId: string,
+  targetPlayerId: string
+): Promise<Session | undefined> {
+  const ref = sessionRef(sessionId);
+
+  return adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return undefined;
+
+    const session = snap.data() as Session;
+    if (session.hostId !== hostPlayerId || targetPlayerId === hostPlayerId) return session;
+
+    const players = session.players.filter((p) => p.id !== targetPlayerId);
+    if (players.length === session.players.length) return session;
+
+    tx.update(ref, { players });
+    tx.set(votesRef(sessionId), { [targetPlayerId]: FieldValue.delete() }, { merge: true });
+    return { ...session, players };
+  });
+}
+
 export async function claimHost(
   sessionId: string,
   playerId: string
@@ -377,24 +322,14 @@ export async function claimHost(
     if (!snap.exists) return undefined;
 
     const session = snap.data() as Session;
-    const pruned = pruneStalePlayers(session.players ?? [], session.hostId ?? null);
+    // Claim only when the host is no longer in the room
+    if (session.players.some((p) => p.id === session.hostId)) return session;
 
-    // Claim only when there is no living host
-    const hostAlive =
-      pruned.hostId != null && pruned.players.some((p) => p.id === pruned.hostId);
-    if (hostAlive) {
-      tx.update(ref, { players: pruned.players, hostId: pruned.hostId });
-      return { ...session, players: pruned.players, hostId: pruned.hostId };
-    }
+    const claimer = session.players.find((p) => p.id === playerId);
+    if (!claimer || (claimer.role ?? "voter") === "spectator") return session;
 
-    const claimer = pruned.players.find((p) => p.id === playerId);
-    if (!claimer || (claimer.role ?? "voter") === "spectator") {
-      tx.update(ref, { players: pruned.players, hostId: null });
-      return { ...session, players: pruned.players, hostId: null };
-    }
-
-    tx.update(ref, { players: pruned.players, hostId: playerId });
-    return { ...session, players: pruned.players, hostId: playerId };
+    tx.update(ref, { hostId: playerId });
+    return { ...session, hostId: playerId };
   });
 }
 
